@@ -2,7 +2,7 @@ from ollama import Client
 from dotenv import load_dotenv
 from prompt_toolkit import print_formatted_text
 from prompt_toolkit.completion import WordCompleter
-from prompt_toolkit.formatted_text import *
+from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.shortcuts import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.history import FileHistory
@@ -15,20 +15,25 @@ import datetime
 import os
 
 load_dotenv()
-print(os.getenv("OLLAMA_BASE_URL"))
-if os.getenv('OLLAMA_BASE_URL') is None:
-    print('No OLLAMA_BASE_URL found.')
-    baseurl = input('Please enter your ollama base URL: ')
-    with open('.env', 'x') as file:
-        file.write('OLLAMA_BASE_URL=' + baseurl)
-    load_dotenv()
-ollamaclient = Client(host=os.getenv('OLLAMA_BASE_URL'))
+baseurl = os.getenv("OLLAMA_BASE_URL")
+if not baseurl:
+    print("No OLLAMA_BASE_URL found.")
+    baseurl = input("Please enter your ollama base URL: ").strip()
+    if not baseurl:
+        raise SystemExit("An Ollama base URL is required.")
+
+    # Preserve an existing .env file instead of failing when it already exists.
+    with open(".env", "a", encoding="utf-8") as file:
+        file.write(f"\nOLLAMA_BASE_URL={baseurl}\n")
+    load_dotenv(".env", override=True)
+
+ollamaclient = Client(host=baseurl)
 
 spinner = animation.Wait('spinner', text='penguin is working')
 
 
 def execute_bash_command(command: str) -> str:
-    """Execute bash commands in a linux shell environnemnt. Give command as full string.
+    """Execute bash commands in a Linux shell environment. Give command as full string.
     Args:
         command -> str
         """
@@ -62,13 +67,28 @@ def get_memory_entry(keyword: str) -> str:
     print(keyword)
     spinner.start()
     matching_entries = []
-    with open("memory.json", "r+") as file:
-        data = json.load(file)
-        for entry in data["memory_entries"]:
-            if len(set(keyword.split()).intersection(set(entry["keyword"].split()))) != 0 or len(set(keyword.split()).intersection(set(entry["entry"].split()))) != 0:
-                matching_entries.append(entry)
-        file.seek(0)
-        json.dump(data, file, indent=4)
+    try:
+        with open("memory.json", "r", encoding="utf-8") as file:
+            data = json.load(file)
+    except (FileNotFoundError, json.JSONDecodeError):
+        # A first-time user has no memory file, so return an empty memory rather than crashing.
+        return str(matching_entries)
+
+    keyword_parts = set(keyword.lower().split())
+    if not isinstance(data, dict):
+        return str(matching_entries)
+
+    memory_entries = data.get("memory_entries", [])
+    if not isinstance(memory_entries, list):
+        return str(matching_entries)
+
+    for entry in memory_entries:
+        if not isinstance(entry, dict):
+            continue
+        entry_words = set(str(entry.get("keyword", "")).lower().split())
+        entry_words.update(str(entry.get("entry", "")).lower().split())
+        if keyword_parts.intersection(entry_words):
+            matching_entries.append(entry)
     return str(matching_entries)
 
 def enter_memory_entry(keyword: str, entry: str) -> str:
